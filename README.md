@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/UncleBugDev/MassFixStructure/releases"><img src="https://img.shields.io/github/v/release/UncleBugDev/MassFixStructure?style=for-the-badge&color=007ec6&logo=github" alt="GitHub Release" /></a>
-  <a href="https://thunderstore.io/c/valheim/p/UncleBugDev/MassFixStructure/"><img src="https://img.shields.io/badge/Thunderstore-v1.0.0-orange?style=for-the-badge&logo=thunderstore" alt="Thunderstore" /></a>
+  <a href="https://thunderstore.io/c/valheim/p/UncleBugDev/MassFixStructure/"><img src="https://img.shields.io/badge/Thunderstore-v1.0.1-orange?style=for-the-badge&logo=thunderstore" alt="Thunderstore" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/Valheim-PC%20%7C%20Steam-red?style=for-the-badge&logo=steam" alt="Platform" />
   <img src="https://img.shields.io/badge/Multiplayer-Dedicated%20Server-blue?style=for-the-badge" alt="Multiplayer" />

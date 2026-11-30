@@ -1,6 +1,6 @@
 {
   "name": "MassFixStructure",
-  "version_number": "1.0.0",
+  "version_number": "1.0.1",
   "website_url": "https://daymonmontage.github.io/daymon-site/",
   "description": "Smart mass repair mod for Valheim created thanks to streamer DaymonMontage. Repairs entire connected buildings or structures in a radius with a single hammer strike, zero lag, sound throttling, and ward protection.",
   "dependencies": [

@@ -5,6 +5,17 @@ All notable changes to **MassFixStructure** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-11-30
+
+### Fixed
+- **Dedicated Server Ward Check (`CheckServerWardAccess`):** Replaced `PrivateArea.CheckAccess` on the server (which relied on `Player.m_localPlayer` and returned `false` on headless servers, blocking all repairs inside wards) with a dedicated server-safe permission check using `playerId`.
+- **ZDO Ownership & Sync Fix:** Clients now authoritatively update `ZDOVars.s_health` for ZDOs they own both before sending and inside `RPC_HandleSyncRepairs`, preventing repairs from reverting on the next network sync tick.
+- **Hammer Health Bar & Visual Sync:** Updated `WearNTear.m_healthPercentage`, `ClearCachedSupport()`, and normalized `SetHealthVisual` percentage (`health / m_health`) so the hammer crosshair HP bar immediately updates to 100% green.
+- **Robust Server RPC Routing:** Switched batch RPCs to `ZRoutedRpc`'s native server routing with automatic fallback to `MassRepairRunner` / vanilla if routing is unavailable.
+- **Handshake Timing Fix:** Reset `ServerHasMod` in `ZRoutedRpc` constructor instead of `Game.Start` to prevent race conditions on fast servers.
+- **Graph Search & Workbench Fixes:** Used absolute `lossyScale` for mirrored `BoxCollider` bounds, expanded piece layer mask (`Default`, `static_solid`, `Default_small`), fixed `RequireWorkbench = false`, and silenced false "missing station" HUD spam for distant building parts.
+- **Coroutine Safety:** Wrapped `MassRepairRunner.RunBatched` in `try ... finally` so `IsRunning` can never stay stuck `true`.
+
 ## [1.0.0] - 2026-11-16
 
 ### Initial Release

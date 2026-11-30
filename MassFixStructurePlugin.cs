@@ -13,7 +13,7 @@ namespace MassFixStructure
     {
         public const string PluginGUID = "com.unclebug.massfixstructure";
         public const string PluginName = "MassFixStructure";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.1";
 
         public static MassFixStructurePlugin Instance { get; private set; } = null!;
         public static ManualLogSource Log { get; private set; } = null!;
