@@ -9,10 +9,11 @@ namespace MassFixStructure.Patches
     {
         [HarmonyPatch(MethodType.Constructor, new Type[] { typeof(bool) })]
         [HarmonyPostfix]
-        public static void Constructor_Postfix(ZRoutedRpc __instance)
+        public static void Constructor_Postfix(ZRoutedRpc __instance, bool server)
         {
             try
             {
+                NetworkManager.ServerHasMod = server;
                 NetworkManager.RegisterRPCs(__instance);
             }
             catch (Exception ex)
@@ -32,24 +33,6 @@ namespace MassFixStructure.Patches
             catch (Exception ex)
             {
                 MassFixStructurePlugin.Log?.LogError($"Failed to handle OnPeerConnected: {ex}");
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(Game), "Start")]
-    public static class GameStartPatch
-    {
-        [HarmonyPostfix]
-        public static void Postfix()
-        {
-            // Reset network state on joining or starting world
-            if (ZNet.instance != null && ZNet.instance.IsServer())
-            {
-                NetworkManager.ServerHasMod = true;
-            }
-            else
-            {
-                NetworkManager.ServerHasMod = false;
             }
         }
     }

@@ -23,8 +23,10 @@ namespace MassFixStructure.Network
         private static readonly Dictionary<long, float> s_peerLastRepairTime = new Dictionary<long, float>();
         private const float MIN_REPAIR_INTERVAL = 0.8f;
 
-        // Fast cached delegate for WearNTear.SetHealthVisual(float, bool)
+        // Fast cached delegates for WearNTear visual & health bar updates
         private static readonly Action<WearNTear, float, bool>? s_setHealthVisualDelegate;
+        private static readonly Action<WearNTear>? s_clearCachedSupportDelegate;
+        private static readonly AccessTools.FieldRef<WearNTear, float>? s_healthPercentageField;
 
         // Fast cached delegates for server-side PrivateArea ward validation (works headless without Player.m_localPlayer)
         private static readonly List<PrivateArea>? s_allPrivateAreas;
@@ -42,6 +44,14 @@ namespace MassFixStructure.Network
                 {
                     s_setHealthVisualDelegate = AccessTools.MethodDelegate<Action<WearNTear, float, bool>>(method);
                 }
+
+                var clearSupportMethod = AccessTools.Method(typeof(WearNTear), "ClearCachedSupport");
+                if (clearSupportMethod != null)
+                {
+                    s_clearCachedSupportDelegate = AccessTools.MethodDelegate<Action<WearNTear>>(clearSupportMethod);
+                }
+
+                s_healthPercentageField = AccessTools.FieldRefAccess<WearNTear, float>("m_healthPercentage");
 
                 var allAreasField = AccessTools.Field(typeof(PrivateArea), "m_allAreas");
                 if (allAreasField != null)
@@ -105,14 +115,10 @@ namespace MassFixStructure.Network
             }
             else
             {
-                // Client introduces itself to server to trigger handshake
-                long serverId = GetServerPeerID();
-                if (serverId != 0L)
-                {
-                    var clientPkg = new ZPackage();
-                    clientPkg.Write(MassFixStructurePlugin.PluginVersion);
-                    ZRoutedRpc.instance.InvokeRoutedRPC(serverId, RPC_CLIENT_HELLO, clientPkg);
-                }
+                // Client introduces itself to server using ZRoutedRpc's built-in server peer routing
+                var clientPkg = new ZPackage();
+                clientPkg.Write(MassFixStructurePlugin.PluginVersion);
+                ZRoutedRpc.instance.InvokeRoutedRPC(RPC_CLIENT_HELLO, clientPkg);
             }
         }
 
@@ -128,7 +134,7 @@ namespace MassFixStructure.Network
             return serverPeer != null ? serverPeer.m_uid : 0L;
         }
 
-        public static void SendBatchRepair(
+        public static bool SendBatchRepair(
             Player player,
             ItemDrop.ItemData toolItem,
             Piece originPiece,
@@ -136,13 +142,7 @@ namespace MassFixStructure.Network
         {
             if (piecesToRepair == null || piecesToRepair.Count == 0 || ZRoutedRpc.instance == null)
             {
-                return;
-            }
-
-            long serverId = GetServerPeerID();
-            if (serverId == 0L)
-            {
-                return;
+                return false;
             }
 
             // Trigger player swing animation and look direction locally
@@ -192,36 +192,54 @@ namespace MassFixStructure.Network
                 }
             }
 
-            // Pack player ID, piece count, and all (ZDOID, maxHealth) into ONE single ZPackage
-            var pkg = new ZPackage();
-            pkg.Write(player.GetPlayerID());
-            pkg.Write(piecesToRepair.Count);
-
+            // Filter valid ZNetViews and pack player ID, count, and (ZDOID, maxHealth) into ONE ZPackage
+            var validEntries = new List<(ZDOID id, float hp)>(piecesToRepair.Count);
             for (int i = 0; i < piecesToRepair.Count; i++)
             {
                 WearNTear wnt = piecesToRepair[i];
+                if (wnt == null) continue;
+
                 ZNetView nview = wnt.GetComponent<ZNetView>();
+                if (nview == null || !nview.IsValid()) continue;
+
                 ZDO zdo = nview.GetZDO();
+                if (zdo == null) continue;
 
                 // If this client already owns the ZDO, update it locally right away so ZDOMan syncs it authoritatively
                 if (nview.IsOwner())
                 {
                     zdo.Set(ZDOVars.s_health, wnt.m_health);
-                    s_setHealthVisualDelegate?.Invoke(wnt, wnt.m_health, false);
+                    ApplyClientHealthVisual(wnt, wnt.m_health);
                 }
 
-                pkg.Write(zdo.m_uid);
-                pkg.Write(wnt.m_health);
+                validEntries.Add((zdo.m_uid, wnt.m_health));
             }
 
-            // Send 1 single batched RPC to server
-            ZRoutedRpc.instance.InvokeRoutedRPC(serverId, RPC_BATCH_REPAIR, pkg);
+            if (validEntries.Count == 0)
+            {
+                return false;
+            }
+
+            var pkg = new ZPackage();
+            pkg.Write(player.GetPlayerID());
+            pkg.Write(validEntries.Count);
+
+            for (int i = 0; i < validEntries.Count; i++)
+            {
+                pkg.Write(validEntries[i].id);
+                pkg.Write(validEntries[i].hp);
+            }
+
+            // Send 1 single batched RPC to server using ZRoutedRpc's internal server routing
+            ZRoutedRpc.instance.InvokeRoutedRPC(RPC_BATCH_REPAIR, pkg);
 
             // Client HUD message
             if (ModConfig.ShowHudNotification.Value)
             {
-                player.Message(MessageHud.MessageType.TopLeft, $"MassFix: Repaired {piecesToRepair.Count} pieces (Server Synced)");
+                player.Message(MessageHud.MessageType.TopLeft, $"MassFix: Repaired {validEntries.Count} pieces (Server Synced)");
             }
+
+            return true;
         }
 
         // --- RPC Handlers ---
@@ -403,9 +421,9 @@ namespace MassFixStructure.Network
                         }
 
                         WearNTear? wnt = go.GetComponent<WearNTear>();
-                        if (wnt != null && s_setHealthVisualDelegate != null)
+                        if (wnt != null)
                         {
-                            s_setHealthVisualDelegate(wnt, health, false);
+                            ApplyClientHealthVisual(wnt, health);
                         }
                     }
                 }
@@ -414,6 +432,17 @@ namespace MassFixStructure.Network
             {
                 MassFixStructurePlugin.Log?.LogWarning($"Error in RPC_HandleSyncRepairs: {ex.Message}");
             }
+        }
+
+        private static void ApplyClientHealthVisual(WearNTear wnt, float health)
+        {
+            float ratio = wnt.m_health > 0f ? Mathf.Clamp01(health / wnt.m_health) : 1f;
+            if (s_healthPercentageField != null)
+            {
+                s_healthPercentageField(wnt) = ratio;
+            }
+            s_clearCachedSupportDelegate?.Invoke(wnt);
+            s_setHealthVisualDelegate?.Invoke(wnt, ratio, false);
         }
     }
 }

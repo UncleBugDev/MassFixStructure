@@ -185,8 +185,10 @@ namespace MassFixStructure.Core
                     if (col is BoxCollider box)
                     {
                         Transform t = box.transform;
+                        Vector3 lossy = t.lossyScale;
+                        Vector3 absScale = new Vector3(Mathf.Abs(lossy.x), Mathf.Abs(lossy.y), Mathf.Abs(lossy.z));
                         center = t.TransformPoint(box.center);
-                        halfExtents = Vector3.Scale(box.size * 0.5f, t.lossyScale) + s_contactMargin;
+                        halfExtents = Vector3.Scale(box.size * 0.5f, absScale) + s_contactMargin;
                         rotation = t.rotation;
                     }
                     else
@@ -281,23 +283,17 @@ namespace MassFixStructure.Core
                 return false;
             }
 
-            // Workbench check
-            if (requireWorkbench)
+            // Workbench check (silent, without spamming missing station HUD messages for distant parts)
+            if (requireWorkbench && !player.NoCostCheat())
             {
                 Piece? piece = wnt.GetComponent<Piece>();
-                if (piece != null)
+                if (piece != null && piece.m_craftingStation != null)
                 {
-                    if (s_checkCanRemovePieceDelegate != null)
+                    if (ZoneSystem.instance == null || !ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoWorkbench))
                     {
-                        if (!s_checkCanRemovePieceDelegate(player, piece))
-                        {
-                            return false;
-                        }
-                    }
-                    else if (piece.m_craftingStation != null)
-                    {
-                        if (!CraftingStation.HaveBuildStationInRange(piece.m_craftingStation.m_name, player.transform.position) &&
-                            !ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoWorkbench))
+                        string stationName = piece.m_craftingStation.m_name;
+                        if (!CraftingStation.HaveBuildStationInRange(stationName, piece.transform.position) &&
+                            !CraftingStation.HaveBuildStationInRange(stationName, player.transform.position))
                         {
                             return false;
                         }

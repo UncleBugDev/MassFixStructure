@@ -63,20 +63,36 @@ namespace MassFixStructure.Patches
                 return true;
             }
 
-            // Check if player has permission to remove/repair hovering piece
-            if (s_checkCanRemovePieceDelegate != null)
+            // Calculate effective limits (respecting server limits if connected to a MassFix server)
+            int effectiveMaxRepairs = ModConfig.MaxRepairsPerSwing.Value;
+            float effectiveSearchRadius = ModConfig.SearchRadius.Value;
+            bool effectiveRequireWorkbench = ModConfig.RequireWorkbench.Value;
+
+            if (NetworkManager.ServerHasMod)
             {
-                if (!s_checkCanRemovePieceDelegate(__instance, hoveringPiece))
-                {
-                    return true;
-                }
+                effectiveMaxRepairs = Math.Min(effectiveMaxRepairs, NetworkManager.ServerMaxRepairs);
+                effectiveSearchRadius = Math.Min(effectiveSearchRadius, NetworkManager.ServerSearchRadius);
+                effectiveRequireWorkbench = effectiveRequireWorkbench || NetworkManager.ServerRequireWorkbench;
             }
-            else if (hoveringPiece.m_craftingStation != null && ModConfig.RequireWorkbench.Value)
+
+            // Check if player has permission to remove/repair hovering piece
+            if (effectiveRequireWorkbench)
             {
-                if (!CraftingStation.HaveBuildStationInRange(hoveringPiece.m_craftingStation.m_name, __instance.transform.position) &&
-                    !ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoWorkbench))
+                if (s_checkCanRemovePieceDelegate != null)
                 {
-                    return true;
+                    if (!s_checkCanRemovePieceDelegate(__instance, hoveringPiece))
+                    {
+                        return false;
+                    }
+                }
+                else if (hoveringPiece.m_craftingStation != null && !__instance.NoCostCheat())
+                {
+                    if (!CraftingStation.HaveBuildStationInRange(hoveringPiece.m_craftingStation.m_name, __instance.transform.position) &&
+                        !ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoWorkbench))
+                    {
+                        __instance.Message(MessageHud.MessageType.Center, "$msg_missingstation");
+                        return false;
+                    }
                 }
             }
 
@@ -109,18 +125,6 @@ namespace MassFixStructure.Patches
                 return true;
             }
 
-            // Calculate effective limits (respecting server limits if connected to a MassFix server)
-            int effectiveMaxRepairs = ModConfig.MaxRepairsPerSwing.Value;
-            float effectiveSearchRadius = ModConfig.SearchRadius.Value;
-            bool effectiveRequireWorkbench = ModConfig.RequireWorkbench.Value;
-
-            if (NetworkManager.ServerHasMod)
-            {
-                effectiveMaxRepairs = Math.Min(effectiveMaxRepairs, NetworkManager.ServerMaxRepairs);
-                effectiveSearchRadius = Math.Min(effectiveSearchRadius, NetworkManager.ServerSearchRadius);
-                effectiveRequireWorkbench = effectiveRequireWorkbench || NetworkManager.ServerRequireWorkbench;
-            }
-
             // Find all damaged pieces to repair
             List<WearNTear> piecesToRepair = StructureGraphTraverser.FindPiecesToRepair(
                 __instance,
@@ -146,15 +150,26 @@ namespace MassFixStructure.Patches
             // 2. If host / singleplayer or on a vanilla server, run local/staggered runner.
             if (NetworkManager.ServerHasMod && ZNet.instance != null && !ZNet.instance.IsServer())
             {
-                NetworkManager.SendBatchRepair(__instance, toolItem, hoveringPiece, piecesToRepair);
-            }
-            else if (MassRepairRunner.Instance != null)
-            {
-                MassRepairRunner.Instance.ExecuteRepair(__instance, toolItem, hoveringPiece, piecesToRepair);
+                if (NetworkManager.SendBatchRepair(__instance, toolItem, hoveringPiece, piecesToRepair))
+                {
+                    return false;
+                }
             }
 
-            // Suppress vanilla single-repair execution
-            return false;
+            MassRepairRunner? runner = MassRepairRunner.Instance;
+            if (runner == null && MassFixStructurePlugin.Instance != null)
+            {
+                runner = MassFixStructurePlugin.Instance.gameObject.AddComponent<MassRepairRunner>();
+            }
+
+            if (runner != null)
+            {
+                runner.ExecuteRepair(__instance, toolItem, hoveringPiece, piecesToRepair);
+                return false;
+            }
+
+            // Safety fallback to vanilla single-repair if runner is somehow unavailable
+            return true;
         }
     }
 }
