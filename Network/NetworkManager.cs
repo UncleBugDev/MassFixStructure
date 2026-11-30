@@ -26,6 +26,13 @@ namespace MassFixStructure.Network
         // Fast cached delegate for WearNTear.SetHealthVisual(float, bool)
         private static readonly Action<WearNTear, float, bool>? s_setHealthVisualDelegate;
 
+        // Fast cached delegates for server-side PrivateArea ward validation (works headless without Player.m_localPlayer)
+        private static readonly List<PrivateArea>? s_allPrivateAreas;
+        private static readonly Func<PrivateArea, bool>? s_areaIsEnabledDelegate;
+        private static readonly Func<PrivateArea, Vector3, float, bool>? s_areaIsInsideDelegate;
+        private static readonly Func<PrivateArea, long, bool>? s_areaIsPermittedDelegate;
+        private static readonly AccessTools.FieldRef<PrivateArea, Piece>? s_areaPieceField;
+
         static NetworkManager()
         {
             try
@@ -35,10 +42,36 @@ namespace MassFixStructure.Network
                 {
                     s_setHealthVisualDelegate = AccessTools.MethodDelegate<Action<WearNTear, float, bool>>(method);
                 }
+
+                var allAreasField = AccessTools.Field(typeof(PrivateArea), "m_allAreas");
+                if (allAreasField != null)
+                {
+                    s_allPrivateAreas = allAreasField.GetValue(null) as List<PrivateArea>;
+                }
+
+                var isEnabledMethod = AccessTools.Method(typeof(PrivateArea), "IsEnabled");
+                if (isEnabledMethod != null)
+                {
+                    s_areaIsEnabledDelegate = AccessTools.MethodDelegate<Func<PrivateArea, bool>>(isEnabledMethod);
+                }
+
+                var isInsideMethod = AccessTools.Method(typeof(PrivateArea), "IsInside", new[] { typeof(Vector3), typeof(float) });
+                if (isInsideMethod != null)
+                {
+                    s_areaIsInsideDelegate = AccessTools.MethodDelegate<Func<PrivateArea, Vector3, float, bool>>(isInsideMethod);
+                }
+
+                var isPermittedMethod = AccessTools.Method(typeof(PrivateArea), "IsPermitted", new[] { typeof(long) });
+                if (isPermittedMethod != null)
+                {
+                    s_areaIsPermittedDelegate = AccessTools.MethodDelegate<Func<PrivateArea, long, bool>>(isPermittedMethod);
+                }
+
+                s_areaPieceField = AccessTools.FieldRefAccess<PrivateArea, Piece>("m_piece");
             }
             catch (Exception ex)
             {
-                MassFixStructurePlugin.Log?.LogWarning($"Could not bind SetHealthVisual delegate: {ex.Message}");
+                MassFixStructurePlugin.Log?.LogWarning($"Could not bind cached delegates in NetworkManager: {ex.Message}");
             }
         }
 
@@ -159,15 +192,25 @@ namespace MassFixStructure.Network
                 }
             }
 
-            // Pack all ZDOIDs and their target maxHealth into ONE single ZPackage
+            // Pack player ID, piece count, and all (ZDOID, maxHealth) into ONE single ZPackage
             var pkg = new ZPackage();
+            pkg.Write(player.GetPlayerID());
             pkg.Write(piecesToRepair.Count);
 
             for (int i = 0; i < piecesToRepair.Count; i++)
             {
                 WearNTear wnt = piecesToRepair[i];
                 ZNetView nview = wnt.GetComponent<ZNetView>();
-                pkg.Write(nview.GetZDO().m_uid);
+                ZDO zdo = nview.GetZDO();
+
+                // If this client already owns the ZDO, update it locally right away so ZDOMan syncs it authoritatively
+                if (nview.IsOwner())
+                {
+                    zdo.Set(ZDOVars.s_health, wnt.m_health);
+                    s_setHealthVisualDelegate?.Invoke(wnt, wnt.m_health, false);
+                }
+
+                pkg.Write(zdo.m_uid);
                 pkg.Write(wnt.m_health);
             }
 
@@ -233,7 +276,8 @@ namespace MassFixStructure.Network
             }
             s_peerLastRepairTime[sender] = now;
 
-            // 2. Read count and clamp to server limits
+            // 2. Read playerId, count and clamp to server limits
+            long playerId = pkg.ReadLong();
             int count = pkg.ReadInt();
             int serverMax = ModConfig.MaxRepairsPerSwing.Value;
             if (count <= 0 || count > 1000)
@@ -259,17 +303,19 @@ namespace MassFixStructure.Network
                     continue;
                 }
 
-                // Server-side ward permission check
-                if (!PrivateArea.CheckAccess(zdo.GetPosition(), 0f, flash: false))
+                // Server-side ward permission check (safe on headless dedicated servers)
+                if (!CheckServerWardAccess(zdo.GetPosition(), playerId))
                 {
                     continue;
                 }
 
                 float currentHealth = zdo.GetFloat(ZDOVars.s_health, maxHealth);
-                if (currentHealth < maxHealth - 0.01f)
+                if (currentHealth < maxHealth - 0.01f || zdo.GetOwner() != ZDOMan.GetSessionID())
                 {
-                    // Directly update ZDO in server memory (automatically synchronized to peers by Valheim)
-                    zdo.Set(ZDOVars.s_health, maxHealth);
+                    if (zdo.IsOwner())
+                    {
+                        zdo.Set(ZDOVars.s_health, maxHealth);
+                    }
                     repairedList.Add((zdoid, maxHealth));
                 }
             }
@@ -291,6 +337,48 @@ namespace MassFixStructure.Network
             }
         }
 
+        private static bool CheckServerWardAccess(Vector3 point, long playerId)
+        {
+            if (s_allPrivateAreas == null || s_allPrivateAreas.Count == 0)
+            {
+                return true;
+            }
+
+            if (s_areaIsEnabledDelegate == null || s_areaIsInsideDelegate == null || s_areaIsPermittedDelegate == null)
+            {
+                return true;
+            }
+
+            bool insideAnyActiveWard = false;
+            bool permittedInAny = false;
+
+            for (int i = 0; i < s_allPrivateAreas.Count; i++)
+            {
+                PrivateArea area = s_allPrivateAreas[i];
+                if (area == null) continue;
+
+                if (s_areaIsEnabledDelegate(area) && s_areaIsInsideDelegate(area, point, 0f))
+                {
+                    insideAnyActiveWard = true;
+
+                    Piece? wardPiece = s_areaPieceField != null ? s_areaPieceField(area) : area.GetComponent<Piece>();
+                    if (wardPiece != null && wardPiece.GetCreator() == playerId)
+                    {
+                        permittedInAny = true;
+                        break;
+                    }
+
+                    if (playerId != 0L && s_areaIsPermittedDelegate(area, playerId))
+                    {
+                        permittedInAny = true;
+                        break;
+                    }
+                }
+            }
+
+            return !insideAnyActiveWard || permittedInAny;
+        }
+
         private static void RPC_HandleSyncRepairs(long sender, ZPackage pkg)
         {
             // Dedicated server does not need to update visual GameObject meshes
@@ -308,6 +396,12 @@ namespace MassFixStructure.Network
                     GameObject? go = ZNetScene.instance.FindInstance(zdoid);
                     if (go != null)
                     {
+                        ZNetView? nview = go.GetComponent<ZNetView>();
+                        if (nview != null && nview.IsValid() && nview.IsOwner())
+                        {
+                            nview.GetZDO().Set(ZDOVars.s_health, health);
+                        }
+
                         WearNTear? wnt = go.GetComponent<WearNTear>();
                         if (wnt != null && s_setHealthVisualDelegate != null)
                         {

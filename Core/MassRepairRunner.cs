@@ -192,65 +192,71 @@ namespace MassFixStructure.Core
 
             int processedInCurrentFrame = 0;
 
-            for (int i = 0; i < pieces.Count; i++)
+            try
             {
-                if (player == null || player.IsDead() || !player.IsItemEquiped(toolItem))
+                for (int i = 0; i < pieces.Count; i++)
                 {
-                    break;
-                }
-
-                WearNTear wnt = pieces[i];
-                if (wnt == null || !wnt)
-                {
-                    continue;
-                }
-
-                ZNetView nview = wnt.GetComponent<ZNetView>();
-                if (nview == null || !nview.IsValid())
-                {
-                    continue;
-                }
-
-                // Check ward access
-                if (!PrivateArea.CheckAccess(wnt.transform.position, 0f, flash: false))
-                {
-                    continue;
-                }
-
-                // Check tool break protection
-                if (ModConfig.PreventToolBreak.Value && toolItem.m_shared.m_useDurability && toolItem.m_durability <= 1.0f)
-                {
-                    toolBrokenHalt = true;
-                    break;
-                }
-
-                if (wnt.Repair())
-                {
-                    repairedCount++;
-
-                    if (costMode == CostMode.PerPieceScaled && i > 0)
+                    if (player == null || player.IsDead() || !player.IsItemEquiped(toolItem))
                     {
-                        if (extraStamina > 0f)
-                        {
-                            player.UseStamina(extraStamina);
-                        }
+                        break;
+                    }
 
-                        if (extraDurability > 0f && toolItem.m_shared.m_useDurability)
+                    WearNTear wnt = pieces[i];
+                    if (wnt == null || !wnt)
+                    {
+                        continue;
+                    }
+
+                    ZNetView nview = wnt.GetComponent<ZNetView>();
+                    if (nview == null || !nview.IsValid())
+                    {
+                        continue;
+                    }
+
+                    // Check ward access
+                    if (!PrivateArea.CheckAccess(wnt.transform.position, 0f, flash: false))
+                    {
+                        continue;
+                    }
+
+                    // Check tool break protection
+                    if (ModConfig.PreventToolBreak.Value && toolItem.m_shared.m_useDurability && toolItem.m_durability <= 1.0f)
+                    {
+                        toolBrokenHalt = true;
+                        break;
+                    }
+
+                    if (wnt.Repair())
+                    {
+                        repairedCount++;
+
+                        if (costMode == CostMode.PerPieceScaled && i > 0)
                         {
-                            toolItem.m_durability -= extraDurability;
+                            if (extraStamina > 0f)
+                            {
+                                player.UseStamina(extraStamina);
+                            }
+
+                            if (extraDurability > 0f && toolItem.m_shared.m_useDurability)
+                            {
+                                toolItem.m_durability -= extraDurability;
+                            }
                         }
                     }
-                }
 
-                processedInCurrentFrame++;
-                if (processedInCurrentFrame >= batchSize)
-                {
-                    processedInCurrentFrame = 0;
-                    yield return null;
+                    processedInCurrentFrame++;
+                    if (processedInCurrentFrame >= batchSize)
+                    {
+                        processedInCurrentFrame = 0;
+                        yield return null;
+                    }
                 }
             }
+            finally
+            {
+                IsRunning = false;
+            }
 
-            IsRunning = false;
             ShowCompletionHud(player, repairedCount, toolBrokenHalt);
         }
 

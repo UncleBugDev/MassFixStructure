@@ -20,7 +20,11 @@ namespace MassFixStructure.Core
             {
                 if (s_pieceMask == 0)
                 {
-                    s_pieceMask = LayerMask.GetMask("piece", "piece_nonsolid");
+                    s_pieceMask = LayerMask.GetMask("piece", "piece_nonsolid", "Default", "static_solid", "Default_small");
+                    if (s_pieceMask == 0)
+                    {
+                        s_pieceMask = LayerMask.GetMask("piece", "piece_nonsolid");
+                    }
                     if (s_pieceMask == 0)
                     {
                         s_pieceMask = LayerMask.GetMask("piece");
